@@ -13,6 +13,12 @@ export default defineConfig({
     filter: (page) => !page.includes('/posts/'),
   })],
   output: 'server',
+  markdown: {
+    syntaxHighlight: {
+      type: 'shiki',
+      theme: 'material-theme-palenight',
+    },
+  },
   adapter: cloudflare(),
   build: {
     concurrency: 2,
