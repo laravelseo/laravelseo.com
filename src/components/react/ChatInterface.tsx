@@ -4,7 +4,7 @@ import { Send, Bot, User, Loader2, Search, Smile, Paperclip } from 'lucide-react
 import Markdown from './Markdown';
 
 const MODELS = [
-  { id: 'hf.co/laravelcompany/laravelseo:latest', name: 'Laravel SEO (3.2B)' },
+  { id: 'hf.co/unsloth/Qwen3.5-9B-GGUF:UD-Q4_K_XL', name: 'Qwen 3.5 (9B)' },
   { id: 'gemma3:4b', name: 'Gemma 3 (4B)' },
   { id: 'hf.co/laravelcompany/laravelmail:latest', name: 'Laravel Mail (3.2B)' },
 ] as const;
