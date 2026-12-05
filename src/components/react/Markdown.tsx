@@ -1,4 +1,5 @@
-import React, { useMemo, Fragment } from 'react';
+import React, { useMemo, useState, Fragment } from 'react';
+import { Copy, Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 type Block =
@@ -180,10 +181,53 @@ function parseBlocks(content: string): Block[] {
       para.push(lines[i].trim());
       i++;
     }
-    blocks.push({ type: 'paragraph', text: para.join('\n') });
+    blocks.push({ type: 'paragraph', text: para.join(' ') });
   }
 
   return blocks;
+}
+
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = code;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-700/50 bg-slate-950/80">
+      <div className="flex items-center justify-between border-b border-slate-700/50 bg-slate-900/80 px-3 py-1.5">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+          {lang || 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={copy}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:text-slate-200 hover:bg-slate-700/50 transition-colors"
+        >
+          {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed text-slate-200">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
 }
 
 function renderBlock(block: Block, key: number): ReactNode {
@@ -225,18 +269,7 @@ function renderBlock(block: Block, key: number): ReactNode {
         </ul>
       );
     case 'code':
-      return (
-        <div key={key} className="overflow-hidden rounded-lg border border-slate-700/50 bg-slate-950/80">
-          <div className="flex items-center justify-between border-b border-slate-700/50 bg-slate-900/80 px-3 py-1.5">
-            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-              {block.lang || 'code'}
-            </span>
-          </div>
-          <pre className="overflow-x-auto p-3 font-mono text-[13px] leading-relaxed text-slate-200">
-            <code>{block.code}</code>
-          </pre>
-        </div>
-      );
+      return <CodeBlock key={key} lang={block.lang} code={block.code} />;
     case 'table':
       return (
         <div key={key} className="overflow-x-auto rounded-lg border border-slate-700/50">

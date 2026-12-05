@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { FormEvent } from 'react';
-import { Send, Bot, User, Loader2, Search, Smile, Paperclip } from 'lucide-react';
+import { Send, Bot, User, Loader2, Search, Smile, Paperclip, Plus, Trash2, PanelLeft, Square } from 'lucide-react';
 import Markdown from './Markdown';
 
 const MODELS = [
@@ -16,20 +16,77 @@ interface Message {
   createdAt: number;
 }
 
-const EXAMPLE_CONVOS = [
-  { name: 'SEO Audit Help', preview: 'How do I audit my Laravel site?', time: '2m' },
-  { name: 'Meta Tags Guide', preview: 'Generate optimized meta tags...', time: '1h' },
-  { name: 'Schema Markup', preview: 'Add JSON-LD to my pages...', time: '3h' },
-];
+interface Conversation {
+  id: string;
+  title: string;
+  messages: Message[];
+  updatedAt: number;
+}
+
+const STORAGE_KEY = 'lseo-conversations-v1';
+const REQUEST_TIMEOUT_MS = 150_000;
+
+function loadConversations(): Conversation[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (c): c is Conversation =>
+        c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function relTime(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+function newId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function ChatInterface() {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const model = MODELS[0].id;
   const [isStreaming, setIsStreaming] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const loadedRef = useRef(false);
+
+  // Load saved conversations after hydration (SSR-safe)
+  useEffect(() => {
+    const saved = loadConversations();
+    setConversations(saved);
+    loadedRef.current = true;
+  }, []);
+
+  // Persist whenever conversations change (but only after the initial load)
+  useEffect(() => {
+    if (!loadedRef.current) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+    } catch {
+      // storage full or unavailable - ignore
+    }
+  }, [conversations]);
+
+  const current = conversations.find((c) => c.id === currentId) ?? null;
+  const messages = current?.messages ?? [];
 
   // Keep the view pinned to the latest message
   useEffect(() => {
@@ -50,18 +107,64 @@ function ChatInterface() {
   const formatTime = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+  // Append/patch messages on the active conversation, creating it on first send
+  const patchConversation = (id: string, updater: (msgs: Message[]) => Message[]) => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, messages: updater(c.messages), updatedAt: Date.now() } : c,
+      ),
+    );
+  };
+
+  const startNewChat = () => {
+    setCurrentId(null);
+    setSidebarOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const deleteConversation = (id: string) => {
+    setConversations((prev) => prev.filter((c) => c.id !== id));
+    if (id === currentId) setCurrentId(null);
+  };
+
+  const stopStreaming = () => {
+    abortRef.current?.abort();
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isStreaming) return;
 
     const userMessage: Message = { role: 'user', content: trimmed, createdAt: Date.now() };
-    setMessages((prev) => [...prev, userMessage]);
+
+    // Resolve the conversation this message belongs to
+    let convoId = currentId;
+    let history: Message[];
+    if (convoId && conversations.some((c) => c.id === convoId)) {
+      history = [...(conversations.find((c) => c.id === convoId)?.messages ?? []), userMessage];
+      patchConversation(convoId, (msgs) => [...msgs, userMessage]);
+    } else {
+      convoId = newId();
+      history = [userMessage];
+      const title = trimmed.length > 44 ? `${trimmed.slice(0, 44)}...` : trimmed;
+      setConversations((prev) => [
+        { id: convoId as string, title, messages: [userMessage], updatedAt: Date.now() },
+        ...prev,
+      ]);
+      setCurrentId(convoId);
+    }
+
     setInput('');
     setIsStreaming(true);
+    const cid = convoId as string;
 
     const assistantMessage: Message = { role: 'assistant', content: '', createdAt: Date.now() };
-    setMessages((prev) => [...prev, assistantMessage]);
+    patchConversation(cid, (msgs) => [...msgs, assistantMessage]);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
       const res = await fetch('/api/chat', {
@@ -69,12 +172,10 @@ function ChatInterface() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model,
-          messages: [...messages, userMessage].map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
+          messages: history.map((m) => ({ role: m.role, content: m.content })),
           stream: true,
         }),
+        signal: controller.signal,
       });
 
       if (!res.ok) {
@@ -96,18 +197,19 @@ function ChatInterface() {
         buffer = lines.pop() || '';
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
+          const t = line.trim();
+          if (!t) continue;
           try {
-            const json = JSON.parse(trimmed);
+            const json = JSON.parse(t);
             if (json.message?.content) {
-              setMessages((prev) => {
-                const updated = [...prev];
+              const chunk = json.message.content as string;
+              patchConversation(cid, (msgs) => {
+                const updated = [...msgs];
                 const last = updated[updated.length - 1];
-                if (last.role === 'assistant') {
-                  last.content += json.message.content;
+                if (last && last.role === 'assistant') {
+                  updated[updated.length - 1] = { ...last, content: last.content + chunk };
                 }
-                return [...updated];
+                return updated;
               });
             }
           } catch {
@@ -116,15 +218,27 @@ function ChatInterface() {
         }
       }
     } catch (err) {
-      setMessages((prev) => {
-        const updated = [...prev];
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      patchConversation(cid, (msgs) => {
+        const updated = [...msgs];
         const last = updated[updated.length - 1];
-        if (last.role === 'assistant') {
-          last.content = `Error: ${err instanceof Error ? err.message : 'Failed to get response'}. Please try again.`;
+        if (last && last.role === 'assistant') {
+          const note = aborted
+            ? last.content
+              ? ''
+              : 'Stopped.'
+            : `Error: ${err instanceof Error ? err.message : 'Failed to get response'}. Please try again.`;
+          if (note) {
+            updated[updated.length - 1] = { ...last, content: last.content + note };
+          } else if (!last.content) {
+            updated[updated.length - 1] = { ...last, content: 'Stopped.' };
+          }
         }
-        return [...updated];
+        return updated;
       });
     } finally {
+      window.clearTimeout(timeout);
+      abortRef.current = null;
       setIsStreaming(false);
       const el = inputRef.current;
       if (el) {
@@ -144,71 +258,136 @@ function ChatInterface() {
 
   const selectedModel = MODELS.find((m) => m.id === model);
 
+  const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  const q = query.trim().toLowerCase();
+  const visible = q
+    ? sorted.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.messages.some((m) => m.content.toLowerCase().includes(q)),
+      )
+    : sorted;
+
   return (
-    <div className="w-full border border-slate-700/50 rounded-xl overflow-hidden bg-slate-900/80">
-      <div className="grid grid-cols-1 md:grid-cols-3 h-[600px]">
-        {/* Sidebar */}
-        <div className={`md:col-span-1 border-r border-slate-700/50 flex flex-col min-h-0 bg-slate-900/60 ${sidebarOpen ? '' : 'hidden md:flex'}`}>
-          <div className="p-4 border-b border-slate-700/50">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-              <input
-                type="text"
-                placeholder="Search conversations..."
-                className="block w-full rounded-lg border border-slate-700 bg-slate-800/50 pl-10 pr-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/50 focus:outline-none transition-all"
-              />
+    <div className="relative w-full border border-slate-700/50 rounded-xl overflow-hidden bg-slate-900/80">
+      <div className="flex h-[70dvh] min-h-[420px] md:h-[600px]">
+        {/* Sidebar: overlay on mobile, static column on md+ */}
+        <div
+          className={`${sidebarOpen ? 'flex' : 'hidden'} md:flex absolute md:static inset-0 z-20 md:z-auto w-full md:w-72 lg:w-80 shrink-0 border-r border-slate-700/50 flex-col min-h-0 bg-slate-900 md:bg-slate-900/60`}
+        >
+          <div className="p-4 border-b border-slate-700/50 space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search conversations..."
+                  className="block w-full rounded-lg border border-slate-700 bg-slate-800/50 pl-10 pr-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/50 focus:outline-none transition-all"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={startNewChat}
+                title="New chat"
+                className="flex items-center justify-center w-10 h-10 rounded-lg border border-slate-700 bg-slate-800/50 text-slate-400 hover:text-slate-200 hover:border-slate-600 transition-colors shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <ul className="divide-y divide-slate-700/50">
-              {EXAMPLE_CONVOS.map((convo, i) => (
-                <li
-                  key={i}
-                  className={`p-4 hover:bg-slate-800/50 cursor-pointer transition-colors ${i === 0 ? 'bg-violet-500/10' : ''}`}
-                >
-                  <div className="flex items-center space-x-4">
-                    <div className="relative">
-                      <div className="w-10 h-10 rounded-full bg-violet-500/20 flex items-center justify-center">
-                        <Bot className="w-5 h-5 text-violet-400" />
+            {visible.length === 0 ? (
+              <p className="p-4 text-sm text-slate-500">
+                {conversations.length === 0
+                  ? 'No conversations yet. Ask a question to start one.'
+                  : 'No conversations match your search.'}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-700/50">
+                {visible.map((convo) => {
+                  const lastMsg = convo.messages[convo.messages.length - 1];
+                  const active = convo.id === currentId;
+                  return (
+                    <li
+                      key={convo.id}
+                      onClick={() => {
+                        setCurrentId(convo.id);
+                        setSidebarOpen(false);
+                      }}
+                      className={`group p-4 hover:bg-slate-800/50 cursor-pointer transition-colors ${active ? 'bg-violet-500/10' : ''}`}
+                    >
+                      <div className="flex items-center space-x-4">
+                        <div className="relative shrink-0">
+                          <div className="w-10 h-10 rounded-full bg-violet-500/20 flex items-center justify-center">
+                            <Bot className="w-5 h-5 text-violet-400" />
+                          </div>
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-900 ${active ? 'bg-green-400' : 'bg-slate-500'}`}
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-slate-200 truncate">{convo.title}</p>
+                          <p className="text-sm text-slate-500 truncate">
+                            {lastMsg ? lastMsg.content.slice(0, 60) : 'Empty conversation'}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span className="text-xs font-medium text-slate-500">{relTime(convo.updatedAt)}</span>
+                          <button
+                            type="button"
+                            title="Delete conversation"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteConversation(convo.id);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-opacity"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      <span className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-900 ${i === 0 ? 'bg-green-400' : 'bg-slate-500'}`} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-200 truncate">{convo.name}</p>
-                      <p className="text-sm text-slate-500 truncate">{convo.preview}</p>
-                    </div>
-                    <span className="text-xs font-medium text-slate-500">{convo.time}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
 
         {/* Main Chat Area */}
-        <div className="md:col-span-2 flex flex-col min-h-0 bg-slate-900/40">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-900/40">
           {/* Chat Header */}
           <div className="p-4 bg-slate-900/80 border-b border-slate-700/50 flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="relative">
+            <div className="flex items-center space-x-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                title="Toggle conversations"
+                className="md:hidden flex items-center justify-center w-9 h-9 rounded-lg border border-slate-700 bg-slate-800/50 text-slate-400 hover:text-slate-200 transition-colors shrink-0"
+              >
+                <PanelLeft className="w-4 h-4" />
+              </button>
+              <div className="relative shrink-0">
                 <div className="w-10 h-10 rounded-full bg-violet-500/20 flex items-center justify-center">
                   <Bot className="w-5 h-5 text-violet-400" />
                 </div>
                 <span className="absolute -top-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-900 bg-green-400" />
               </div>
-              <div>
-                <h3 className="text-base font-medium text-slate-200">SEO Agent</h3>
+              <div className="min-w-0">
+                <h3 className="text-base font-medium text-slate-200 truncate">SEO Agent</h3>
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-green-400">Active now</span>
                   <span className="text-xs text-slate-600">|</span>
-                  <span className="text-xs text-slate-500">{selectedModel?.name}</span>
+                  <span className="text-xs text-slate-500 truncate">{selectedModel?.name}</span>
                 </div>
               </div>
             </div>
           </div>
 
           {/* Messages Area */}
-          <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4">
             {messages.length === 0 && (
               <div className="flex flex-col items-center justify-center h-full text-center">
                 <div className="w-16 h-16 rounded-2xl bg-violet-500/15 flex items-center justify-center mb-4 border border-violet-500/20">
@@ -244,16 +423,16 @@ function ChatInterface() {
             {messages.map((msg, i) => (
               <div
                 key={i}
-                className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                className={`flex gap-3 min-w-0 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 {msg.role === 'assistant' && (
                   <div className="w-8 h-8 rounded-full bg-violet-500/20 flex items-center justify-center shrink-0 mt-0.5">
                     <Bot className="w-4 h-4 text-violet-400" />
                   </div>
                 )}
-                <div className={`flex flex-col max-w-[75%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                <div className={`flex flex-col min-w-0 max-w-[85%] sm:max-w-[75%] ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
                   <div
-                    className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                    className={`w-full rounded-2xl px-4 py-3 text-sm leading-relaxed break-words ${
                       msg.role === 'user'
                         ? 'bg-violet-600 text-white rounded-br-sm'
                         : 'bg-slate-800/80 text-slate-200 border border-slate-700/50 rounded-bl-sm'
@@ -262,7 +441,12 @@ function ChatInterface() {
                     {msg.role === 'user' ? (
                       <div className="whitespace-pre-wrap break-words">{msg.content}</div>
                     ) : msg.content ? (
-                      <Markdown content={msg.content} />
+                      <div className="min-w-0">
+                        <Markdown content={msg.content} />
+                        {isStreaming && i === messages.length - 1 && (
+                          <span className="inline-block w-2 h-4 ml-0.5 -mb-0.5 bg-violet-400/80 animate-pulse rounded-sm" />
+                        )}
+                      </div>
                     ) : isStreaming && i === messages.length - 1 ? (
                       <div className="flex items-center gap-1.5 py-1" role="status" aria-label="Assistant is typing">
                         <span className="sr-only">Assistant is typing</span>
@@ -302,7 +486,7 @@ function ChatInterface() {
               >
                 <Smile className="w-4 h-4" />
               </button>
-              <div className="flex-1 relative">
+              <div className="flex-1 relative min-w-0">
                 <textarea
                   ref={inputRef}
                   value={input}
@@ -314,17 +498,25 @@ function ChatInterface() {
                   style={{ minHeight: '42px', maxHeight: '120px' }}
                 />
               </div>
-              <button
-                type="submit"
-                disabled={!input.trim() || isStreaming}
-                className="rounded-xl bg-linear-to-r from-violet-600 to-pink-600 px-4 py-2.5 font-medium text-white transition-all hover:from-violet-500 hover:to-pink-500 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
-              >
-                {isStreaming ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
+              {isStreaming ? (
+                <button
+                  type="button"
+                  onClick={stopStreaming}
+                  title="Stop generating"
+                  className="rounded-xl bg-slate-700 px-4 py-2.5 font-medium text-white transition-all hover:bg-slate-600 active:scale-[0.98] flex items-center justify-center gap-2 shrink-0"
+                >
+                  <Square className="w-4 h-4" />
+                  <span className="hidden sm:inline text-sm">Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim()}
+                  className="rounded-xl bg-linear-to-r from-violet-600 to-pink-600 px-4 py-2.5 font-medium text-white transition-all hover:from-violet-500 hover:to-pink-500 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
+                >
                   <Send className="w-5 h-5" />
-                )}
-              </button>
+                </button>
+              )}
             </div>
             <div className="flex items-center justify-between mt-2 px-1">
               <p className="text-[11px] text-slate-600">Enter to send · Shift+Enter for new line</p>
