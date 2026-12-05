@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 
 export const prerender = false;
 
-const UPSTREAM = 'https://ai.izdrail.com/api/chat';
+const UPSTREAM = 'https://seo-ai.izdrail.com/api/chat';
 
 export const POST: APIRoute = async ({ request }) => {
   const body = await request.text();
