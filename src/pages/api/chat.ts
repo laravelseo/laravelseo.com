@@ -1,8 +1,10 @@
 import type { APIRoute } from 'astro';
+import {
+  fetchUpstreamChat,
+  UpstreamUnavailableError,
+} from '../../lib/chat-upstream.mjs';
 
 export const prerender = false;
-
-const UPSTREAM = 'https://seo-ai.izdrail.com/api/chat';
 
 export const POST: APIRoute = async ({ request }) => {
   const body = await request.text();
@@ -23,11 +25,23 @@ export const POST: APIRoute = async ({ request }) => {
     });
   }
 
-  const upstream = await fetch(UPSTREAM, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetchUpstreamChat(JSON.stringify(payload));
+  } catch (err) {
+    if (err instanceof UpstreamUnavailableError) {
+      return new Response(
+        JSON.stringify({
+          error: 'Upstream unavailable: timeout or connection failure after one retry',
+        }),
+        {
+          status: 502,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    }
+    throw err;
+  }
 
   if (!upstream.ok || !upstream.body) {
     const detail = await upstream.text().catch(() => '');
