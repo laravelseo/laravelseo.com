@@ -3,10 +3,10 @@
 
 export const UPSTREAM_URL = 'https://seo-ai.izdrail.com/api/chat';
 
-// Cold Ollama model loads can take several seconds before the first byte, so
-// each attempt gets a generous budget instead of hanging on the platform
-// default or giving up instantly.
-export const UPSTREAM_TIMEOUT_MS = 15_000;
+// Cold Ollama model loads are slow before the first byte (18s observed on a
+// 3B model after an inference-host restart), so each attempt gets a 30s
+// budget instead of hanging on the platform default or giving up early.
+export const UPSTREAM_TIMEOUT_MS = 30_000;
 
 // Total attempts: initial try plus one retry. Only 502, timeouts and
 // connection failures are retried: those are the transient modes a

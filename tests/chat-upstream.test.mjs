@@ -9,8 +9,8 @@ import {
 const okResponse = () => new Response('{"ok":true}', { status: 200 });
 const badGateway = () => new Response('Bad Gateway', { status: 502 });
 
-test('cold-load budget is ~15s per attempt', () => {
-  assert.equal(UPSTREAM_TIMEOUT_MS, 15_000);
+test('cold-load budget is 30s per attempt', () => {
+  assert.equal(UPSTREAM_TIMEOUT_MS, 30_000);
 });
 
 test('returns the response when the first attempt succeeds', async () => {
