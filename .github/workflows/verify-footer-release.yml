@@ -24,3 +24,5 @@ jobs:
           name: footer-release-dist
           path: dist
           retention-days: 3
+          # Keep .assetsignore etc. so the artifact can be wrangler-deployed
+          include-hidden-files: true
