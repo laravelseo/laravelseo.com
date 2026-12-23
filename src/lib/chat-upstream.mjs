@@ -21,13 +21,13 @@ export class UpstreamUnavailableError extends Error {
   }
 }
 
-export async function fetchUpstreamChat(body, fetchFn = fetch) {
+export async function fetchUpstreamChat(body, fetchFn = fetch, token = "") {
   let lastError;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const res = await fetchFn(UPSTREAM_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body,
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });

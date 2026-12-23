@@ -97,3 +97,13 @@ test('sends POST JSON with an abort signal that has not fired', async () => {
   assert.ok(seen.init.signal instanceof AbortSignal);
   assert.equal(seen.init.signal.aborted, false);
 });
+
+test('sets server-only bearer auth without changing the body', async () => {
+  const res = await fetchUpstreamChat('{"stream":true}', async (url, init) => {
+    assert.equal(url, 'https://seo-ai.izdrail.com/api/chat');
+    assert.equal(init.headers.Authorization, 'Bearer test-only-value');
+    assert.equal(init.body, '{"stream":true}');
+    return okResponse();
+  }, 'test-only-value');
+  assert.equal(res.status, 200);
+});

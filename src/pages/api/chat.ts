@@ -6,8 +6,22 @@ import {
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, locals }) => {
+  const token = (locals as { runtime?: { env?: { SEO_AI_UPSTREAM_TOKEN?: string } } }).runtime?.env?.SEO_AI_UPSTREAM_TOKEN;
+  if (!token) {
+    return new Response(JSON.stringify({ error: 'Chat upstream unavailable' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  const contentLength = Number(request.headers.get('Content-Length'));
+  if (contentLength > 32_768) {
+    return new Response(null, { status: 413 });
+  }
   const body = await request.text();
+  if (new TextEncoder().encode(body).length > 32_768) {
+    return new Response(null, { status: 413 });
+  }
   if (!body) {
     return new Response(JSON.stringify({ error: 'Empty request body' }), {
       status: 400,
@@ -27,7 +41,7 @@ export const POST: APIRoute = async ({ request }) => {
 
   let upstream: Response;
   try {
-    upstream = await fetchUpstreamChat(JSON.stringify(payload));
+    upstream = await fetchUpstreamChat(JSON.stringify(payload), fetch, token);
   } catch (err) {
     if (err instanceof UpstreamUnavailableError) {
       return new Response(
@@ -44,8 +58,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (!upstream.ok || !upstream.body) {
-    const detail = await upstream.text().catch(() => '');
-    return new Response(JSON.stringify({ error: `Upstream error: ${upstream.status}`, detail }), {
+    return new Response(JSON.stringify({ error: `Upstream error: ${upstream.status}` }), {
       status: upstream.status,
       headers: { 'Content-Type': 'application/json' },
     });
