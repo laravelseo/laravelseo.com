@@ -3,12 +3,7 @@ import type { FormEvent } from 'react';
 import { Send, Bot, User, Loader2, Search, Smile, Paperclip, Plus, Trash2, PanelLeft, Square } from 'lucide-react';
 import Markdown from './Markdown';
 
-const MODELS = [
-  { id: 'hf.co/laravelcompany/laravelseo:latest', name: 'Laravel SEO (3.2B)' },
-  { id: 'gemma4:e2b', name: 'Gemma 4 (E2B)' },
-  { id: 'gemma3:4b', name: 'Gemma 3 (4B)' },
-  { id: 'hf.co/laravelcompany/laravelmail:latest', name: 'Laravel Mail (3.2B)' },
-] as const;
+const MODEL = { id: 'gemma4:e2b', name: 'Gemma 4 (E2B)' } as const;
 
 interface Message {
   role: 'user' | 'assistant';
@@ -59,7 +54,7 @@ function ChatInterface() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [input, setInput] = useState('');
-  const model = MODELS[0].id;
+  const model = MODEL.id;
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -256,7 +251,7 @@ function ChatInterface() {
     }
   };
 
-  const selectedModel = MODELS.find((m) => m.id === model);
+  const selectedModel = MODEL;
 
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
   const q = query.trim().toLowerCase();
