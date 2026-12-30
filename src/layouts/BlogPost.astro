@@ -1,6 +1,5 @@
 ---
 import BaseLayout from "./BaseLayout.astro";
-import BlogLeadscaptainPopup from "../components/BlogLeadscaptainPopup.astro";
 import ArticleSchema from "../components/ArticleSchema.astro";
 import BreadcrumbSchema from "../components/BreadcrumbSchema.astro";
 import ShareButtons from "../components/blog/ShareButtons.astro";
@@ -65,12 +64,12 @@ const {
   </details>
 
   <article class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-8">
-    <nav class="flex items-center gap-2 text-sm text-slate-500 mb-10" aria-label="Breadcrumb">
-      <a href="/" class="hover:text-white transition-colors">Home</a>
+    <nav class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500 mb-10" aria-label="Breadcrumb">
+      <a href="/" class="shrink-0 whitespace-nowrap hover:text-white transition-colors">Home</a>
       <span>/</span>
-      <a href="/blog/" class="hover:text-white transition-colors">Blog</a>
+      <a href="/blog/" class="shrink-0 whitespace-nowrap hover:text-white transition-colors">Blog</a>
       <span>/</span>
-      <span class="text-slate-300 truncate max-w-[220px]">{breadcrumbTitle ?? title}</span>
+      <span class="min-w-0 text-slate-300 truncate max-w-[220px] sm:max-w-[320px]">{breadcrumbTitle ?? title}</span>
     </nav>
     <!-- Article Header -->
     <header class="mb-10">
@@ -172,7 +171,6 @@ const {
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/>
     </svg>
   </button>
-  <BlogLeadscaptainPopup />
 </BaseLayout>
 
 <script>
